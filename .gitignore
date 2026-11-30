@@ -2,5 +2,6 @@
 *.tar.gz
 __pycache__
 .DS_Store
-.env.venv
+.env
+.venv
 .pytest_cache
