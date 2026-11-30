@@ -8,7 +8,7 @@ SERVICE_NAME="blinkstick"
 SERVICE_FILE="/etc/systemd/system/$SERVICE_NAME.service"
 
 PYTHON_EXEC="$(pwd)/.venv/bin/uvicorn"
-SCRIPT_PATH="--host 0.0.0.0 --port 8000 server:app"
+SCRIPT_PATH="--host 0.0.0.0 --port 8000 --workers 1 --limit-concurrency 20 server:app"
 
 # Uncomment these lines to not use uvicorn
 # PYTHON_EXEC="$(pwd)/.venv/bin/python3"

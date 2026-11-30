@@ -1,4 +1,7 @@
 import os
+import asyncio
+import logging.config
+from contextlib import asynccontextmanager
 import time
 import logging
 import webcolors
@@ -6,7 +9,7 @@ import secrets
 import uvicorn
 from dotenv import load_dotenv
 from typing import Annotated
-from fastapi import FastAPI, Request, Depends, HTTPException, status
+from fastapi import FastAPI, Request, Depends, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.responses import (
@@ -14,6 +17,7 @@ from fastapi.responses import (
 )
 from blinkstick_python.blinkstick import blinkstick
 import colorlog
+from device import DeviceController, QueueFull, Cancelled
 
 
 class ColoredFormatter(colorlog.ColoredFormatter):
@@ -27,9 +31,18 @@ logger = logging.getLogger(__name__)
 
 load_dotenv()
 
-bs = blinkstick.find_first()
+ctl = DeviceController(blinkstick.find_first,
+                       maxsize=int(os.getenv("BS_SQ_QUEUE_SIZE", "8")))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    ctl.start()
+    yield
+    ctl.stop()  # leave the light off on shutdown/restart
 
 app = FastAPI(
+    lifespan=lifespan,
     title="BlickStick-Square API Server",
     summary="RESTful API server to control the BlinkStick Square",
     redoc_url=None
@@ -94,135 +107,76 @@ async def add_process_time_header(request: Request, call_next):
     return response
 
 
-def color_to_hex(color):
-    return webcolors.name_to_hex(color)
+def to_rgb(color: str):
+    try:
+        c = webcolors.name_to_rgb(color) if not color.startswith("#") \
+            else webcolors.hex_to_rgb(color)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"unknown color '{color}'")
+    return (c.red, c.green, c.blue)
 
 
-def color_from_hex(hex):
-    return webcolors.hex_to_name(hex)
+async def run(cmd, wait=True, preempt=False, **kwargs):
+    try:
+        fut = ctl.submit(cmd, preempt=preempt, **kwargs)
+    except QueueFull:
+        raise HTTPException(status_code=429, detail="device busy, queue full")
+    if not wait:
+        return {"result": "queued", "pending": ctl.pending}
+    try:
+        return {"result": await asyncio.wrap_future(fut)}
+    except Cancelled as e:
+        return {"result": "cancelled", "reason": str(e)}
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+Auth = Annotated[str, Depends(check_login)]
+Ms = Annotated[int, Query(ge=10, le=60000)]
+Steps = Annotated[int, Query(ge=1, le=255)]
+Wait = Annotated[bool, Query(description="Wait until the command ran")]
 
 
 @app.get("/", include_in_schema=False)
 def root():
-    response = RedirectResponse(url='/docs#')
-    return response
+    return RedirectResponse(url='/docs#')
 
 
 @app.get("/color")
-def color(
-    username: Annotated[HTTPBasicCredentials, Depends(check_login)] = None
-):
-    if username is None:
-        return {"error": "not authenticated"}
-    if bs is None:
-        return {"error": "no device found"}
-    try:
-        hex = bs.get_color(color_format="hex")
-        name = color_from_hex(hex)
-        logger.info(f'name: {name}, hex: {hex}')
-        return {"result": {"name": name, "hex": hex}}
-    except Exception as e:
-        logger.error(str(e))
-        return {"result": False}
+async def color(_: Auth):
+    return await run("color")
 
 
 @app.get("/on")
-def on(
-    color: Annotated[str, "HTML Color"] = "green",
-    username: Annotated[HTTPBasicCredentials, Depends(check_login)] = None
-):
-    if username is None:
-        return {"error": "not authenticated"}
-    if bs is None:
-        return {"error": "no device found"}
-    try:
-        hex = color_to_hex(color)
-        bs.set_color(hex=hex)
-        logger.info(f'name: {color}, hex: {hex}')
-        return {"result": True}
-    except Exception as e:
-        logger.error(str(e))
-        return {"result": False}
+async def on(_: Auth, color: str = "green", wait: Wait = True):
+    return await run("on", wait, preempt=True, rgb=to_rgb(color))
 
 
 @app.get("/off")
-def off(
-    username: Annotated[HTTPBasicCredentials, Depends(check_login)] = None
-):
-    if username is None:
-        return {"error": "not authenticated"}
-    if bs is None:
-        return {"error": "no device found"}
-    try:
-        bs.turn_off()
-        logger.info('turned off')
-        return {"result": True}
-    except Exception as e:
-        logger.error(str(e))
-        return {"result": False}
+async def off(_: Auth, wait: Wait = True):
+    return await run("off", wait, preempt=True)
 
 
 @app.get("/pulse")
-def pulse(
-    color: str = "blue",
-    duration: int = 1000,
-    steps: int = 50,
-    username: Annotated[HTTPBasicCredentials, Depends(check_login)] = None
-):
-    if username is None:
-        return {"error": "not authenticated"}
-    if bs is None:
-        return {"error": "no device found"}
-    try:
-        hex = color_to_hex(color)
-        bs.pulse(hex=hex, duration=duration, steps=steps)
-        logger.info(f"pulsed in {color} for {duration}ms in {steps} steps")
-        return {"result": True}
-    except Exception as e:
-        logger.error(str(e))
-        return {"result": False}
+async def pulse(_: Auth, color: str = "blue", duration: Ms = 1000,
+                steps: Steps = 50, wait: Wait = True):
+    return await run("pulse", wait, rgb=to_rgb(color),
+                     duration=duration, steps=steps)
 
 
 @app.get("/blink")
-def blink(
-    color: str = "green",
-    delay: int = 500,
-    repeats: int = 3,
-    username: Annotated[HTTPBasicCredentials, Depends(check_login)] = None
-):
-    if username is None:
-        return {"error": "not authenticated"}
-    if bs is None:
-        return {"error": "no device found"}
-    try:
-        hex = color_to_hex(color)
-        bs.blink(hex=hex, delay=delay, repeats=repeats)
-        logger.info(f"blinked in {color} for {delay}ms {repeats} times")
-        return {"result": True}
-    except Exception as e:
-        logger.error(str(e))
-        return {"result": False}
+async def blink(_: Auth, color: str = "green", delay: Ms = 500,
+                repeats: Annotated[int, Query(ge=1, le=50)] = 3,
+                wait: Wait = True):
+    return await run("blink", wait, rgb=to_rgb(color),
+                     delay=delay, repeats=repeats)
 
 
 @app.get("/morph")
-def morph(
-    color: str = "yellow",
-    duration: int = 6000,
-    steps: int = 100,
-    username: Annotated[HTTPBasicCredentials, Depends(check_login)] = None
-):
-    if username is None:
-        return {"error": "not authenticated"}
-    if bs is None:
-        return {"error": "no device found"}
-    try:
-        hex = color_to_hex(color)
-        bs.morph(hex=hex, duration=duration, steps=steps)
-        logger.info(f"morphed to {color} in {duration}ms in {steps} steps")
-        return {"result": True}
-    except Exception as e:
-        logger.error(str(e))
-        return {"result": False}
+async def morph(_: Auth, color: str = "yellow", duration: Ms = 6000,
+                steps: Steps = 100, wait: Wait = True):
+    return await run("morph", wait, rgb=to_rgb(color),
+                     duration=duration, steps=steps)
 
 
 if __name__ == "__main__":
@@ -233,5 +187,7 @@ if __name__ == "__main__":
     uvicorn.run(app,
                 host=host,
                 port=port,
+                workers=1,  # one process must own the USB device
+                limit_concurrency=20,
                 log_config="logging.conf",
                 use_colors=False)

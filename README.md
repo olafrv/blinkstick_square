@@ -122,6 +122,44 @@ journalctl -u blinkstick  # Check the service logs (Also './logs/*.log')
 # sudo systemctl start blinkstick
 ```
 
+### API Behaviour
+
+All commands go through a single worker thread that owns the USB device, so
+requests never drive the BlinkStick in parallel. Commands run in arrival order
+from a bounded queue (size `BS_SQ_QUEUE_SIZE` in `.env`, default `8`).
+
+* `/on` and `/off` take priority: they stop the running animation within one
+  step and drop queued ones (those return `{"result": "cancelled"}`).
+* `/blink` and `/pulse` are temporary: when they end, or are cancelled, the
+  light returns to the last `/on`/`/off`/`/morph` colour.
+* `/morph` ends in its target colour, which becomes the new resting colour.
+* `GET /color` reads the colour back from the device; it waits its turn
+  behind a running animation.
+
+Common query parameters and limits:
+
+| Parameter  | Endpoints              | Range         | Default        |
+|------------|------------------------|---------------|----------------|
+| `color`    | on, blink, pulse, morph | CSS name or `#rrggbb` (URL-encode `#` as `%23`) | varies |
+| `wait`     | all except `/color`    | `true`/`false` | `true`        |
+| `duration` | pulse, morph           | 10 – 60000 ms | 1000 / 6000    |
+| `delay`    | blink                  | 10 – 60000 ms | 500            |
+| `steps`    | pulse, morph           | 1 – 255       | 50 / 100       |
+| `repeats`  | blink                  | 1 – 50        | 3              |
+
+With `wait=true` the response comes when the command has run
+(`{"result": true}`). With `wait=false` it returns at once with
+`{"result": "queued", "pending": <n>}`.
+
+Responses: `200` ok (or `"cancelled"`), `400` unknown colour,
+`401` bad credentials, `422` parameter out of range,
+`429` queue full (device busy, retry later),
+`503` device error / not found (it is looked up again on the next request,
+so re-plugging the stick recovers without a restart).
+
+The server must run as a **single process** (`--workers 1`), since only
+one process can own the USB device.
+
 ### Access API Frontend
 
 * Go to http://localhost:8000/ (or http://<IP>:8000).
@@ -138,6 +176,20 @@ and the lastest tests coverage.
 python3 test.py               # Tests
 sh coverage/coverage.sh       # Coverage Unix-Like
 pwsh coverage\coverage.ps1    # Coverage Windows
+```
+
+### Live API tests (real device)
+
+[tests/test_live.py](tests/test_live.py) drives a running server with a real
+BlinkStick over HTTP and checks the result by reading the colour back from the
+device (`GET /color`). Run it from a workstation, not on the Pi:
+
+```sh
+pip install -r requirements-dev.txt
+export BS_SQ_URL=http://<pi-ip>:8000
+export BS_SQ_API_USERNAME=admin BS_SQ_API_PASSWORD=...
+export BS_SQ_SSH=pi@<pi-ip>   # optional: also checks the server log
+pytest -v tests/test_live.py
 ```
 
 The output of the test/coverage is shown below ([source](docs/bssq_test.cast)):
