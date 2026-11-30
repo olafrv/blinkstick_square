@@ -22,6 +22,8 @@ import webcolors
 
 logger = logging.getLogger(__name__)
 
+RETRY_DELAY_S = 0.05
+
 
 class Cancelled(Exception):
     pass
@@ -125,9 +127,22 @@ class DeviceController:
 
     # ---- primitives (worker thread only) ---------------------------------
 
+    def _io(self, fn):
+        # The device occasionally fails a single USB transfer with
+        # "[Errno 5] Input/Output Error"; the library's immediate retry
+        # usually fails too. Pausing briefly, re-opening and retrying once
+        # recovers, so a transient glitch doesn't abort an animation.
+        try:
+            return fn(self._device())
+        except Exception as e:
+            logger.warning(f"USB call failed ({e}); re-opening and retrying")
+            self._bs = None
+            time.sleep(RETRY_DELAY_S)
+            return fn(self._device())
+
     def _set(self, rgb):
         r, g, b = rgb
-        self._device().set_color(red=r, green=g, blue=b)
+        self._io(lambda bs: bs.set_color(red=r, green=g, blue=b))
 
     def _wait(self, ms):
         # Interruptible sleep: returns early if a preempting command arrives
@@ -154,7 +169,7 @@ class DeviceController:
     # ---- commands --------------------------------------------------------
 
     def _do_color(self):
-        hex_ = self._device().get_color(color_format="hex")
+        hex_ = self._io(lambda bs: bs.get_color(color_format="hex"))
         try:
             name = webcolors.hex_to_name(hex_)
         except ValueError:
