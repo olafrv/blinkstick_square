@@ -1,7 +1,7 @@
 # BlinkStick Square RESTful API Server
 
 The Unofficial [RESTful API server](server.py) and 
-[test](test.py) Python3 scripts to control the
+[test](test_local.py) Python3 scripts to control the
 [BlinkStick Square](https://www.blinkstick.com/products/blinkstick-square) 
 device.
 
@@ -145,32 +145,89 @@ schema, served at `/docs` and `/openapi.json`. In short:
 
 ## Test & Coverage
 
-See [coverage.md](coverage.md) for details of environment
-and the lastest tests coverage.
+There are two kinds of tests, both against a real BlinkStick:
+
+| Test | What it tests | Where it runs |
+|------|---------------|---------------|
+| [test_local.py](test_local.py) | The `blinkstick_python` library, directly over USB | On the machine the stick is plugged into |
+| [tests/test_live.py](tests/test_live.py) | The API server: queueing, `/on`/`/off` priority, colour restore, 429/400/422 | On any workstation, over the network |
+
+### Local device test (`test_local.py`)
+
+Prints the device info and cycles through set colour, pulse, blink and morph
+(about 30 s). It opens the USB device itself, so **stop the server first**
+when running it on the machine where the service runs
+(`sudo systemctl stop blinkstick`, then `start` again afterwards).
+
+See [coverage.md](coverage/coverage.md) for details of environment
+and the latest test coverage.
 
 ```sh
-python3 test.py               # Tests
+python3 test_local.py         # Tests
 sh coverage/coverage.sh       # Coverage Unix-Like
 pwsh coverage\coverage.ps1    # Coverage Windows
 ```
 
-### Live API tests (real device)
+The output of the test/coverage is shown below ([source](docs/bssq_test.cast),
+recorded when the script was still called `test.py`):
 
-[tests/test_live.py](tests/test_live.py) drives a running server with a real
-BlinkStick over HTTP and checks the result by reading the colour back from the
-device (`GET /color`). Run it from a workstation, not on the Pi:
+[![asciicast](https://asciinema.org/a/618281.png)](https://asciinema.org/a/618281) 
+
+### Live API tests (`tests/test_live.py`)
+
+Drives the running server over HTTP and checks every result by reading the
+colour back from the device (`GET /color`). No mocks.
+
+Before you start:
+
+* The server is running (for example on the Pi) with the stick plugged in.
+* Run the tests from a workstation, not on the Pi; they need `pytest` and
+  `httpx` (`requirements-dev.txt`), which the Pi does not.
+* A run takes about 30 s and **changes the light** (it always ends off), so
+  don't run it while the light is in real use.
+* All tests are skipped unless `BS_SQ_URL` is set.
+
+| Variable | Required | Meaning |
+|----------|----------|---------|
+| `BS_SQ_URL` | yes | Server URL, e.g. `http://<pi-ip>:8000` |
+| `BS_SQ_API_USERNAME` | yes | Basic-auth user (as in the server's `.env`) |
+| `BS_SQ_API_PASSWORD` | yes | Basic-auth password (as in the server's `.env`) |
+| `BS_SQ_LOG_SSH` | no | SSH target, e.g. `pi@<pi-ip>`. Enables the check that device commands never overlap, read from the server log |
+| `BS_SQ_UNIT` | no | systemd unit name for the log check (default `blinkstick`) |
+
+Linux / macOS:
 
 ```sh
 pip install -r requirements-dev.txt
 export BS_SQ_URL=http://<pi-ip>:8000
-export BS_SQ_API_USERNAME=admin BS_SQ_API_PASSWORD=...
-export BS_SQ_LOG_SSH=pi@<pi-ip> # optional: also checks the server log
+export BS_SQ_API_USERNAME=admin
+read -rs BS_SQ_API_PASSWORD && export BS_SQ_API_PASSWORD   # not echoed
+export BS_SQ_LOG_SSH=pi@<pi-ip>                            # optional
 pytest -v tests/test_live.py
 ```
 
-The output of the test/coverage is shown below ([source](docs/bssq_test.cast)):
+Windows (PowerShell):
 
-[![asciicast](https://asciinema.org/a/618281.png)](https://asciinema.org/a/618281) 
+```powershell
+pip install -r requirements-dev.txt
+$env:BS_SQ_URL = "http://<pi-ip>:8000"
+$env:BS_SQ_API_USERNAME = "admin"
+$env:BS_SQ_API_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host -AsSecureString "Password")).Password
+$env:BS_SQ_LOG_SSH = "pi@<pi-ip>"                          # optional
+pytest -v tests/test_live.py
+```
+
+The log check (`BS_SQ_LOG_SSH`) runs `ssh` and `journalctl` on the server:
+
+* SSH must work **without a password prompt** (key-based, it runs with
+  `BatchMode=yes`). Test it first: `ssh -o BatchMode=yes pi@<pi-ip> true`.
+  To install a key: `ssh-copy-id pi@<pi-ip>` (Linux/macOS), or on Windows
+  `Get-Content ~\.ssh\id_ed25519.pub | ssh pi@<pi-ip> "cat >> ~/.ssh/authorized_keys"`.
+* On Windows, use the built-in OpenSSH (`C:\Windows\System32\OpenSSH\ssh.exe`).
+  The `ssh` from Git Bash can't reach the Windows SSH agent (e.g. 1Password),
+  so the check fails there.
+* The SSH user must be able to read the service log: check with
+  `journalctl -u blinkstick -n 1`. On Raspberry Pi OS the `pi` user can.
 
 
 ## References
