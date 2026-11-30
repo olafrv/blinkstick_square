@@ -17,7 +17,7 @@ LABEL org.opencontainers.image.licenses=MIT
 WORKDIR /opt/blinkstick_square
 COPY requirements.txt /opt/blinkstick_square/
 COPY blinkstick_python /opt/blinkstick_square/blinkstick_python
-COPY server.py /opt/blinkstick_square/
+COPY server.py device.py /opt/blinkstick_square/
 
 ENV PYTHONUNBUFFERED=1
 RUN python3 -m venv /opt/venv
