@@ -63,9 +63,10 @@ request gets **429** (retry later).
   one step and drop queued commands, which return
   `{"result": "cancelled", "reason": "superseded"}`; the interrupted one
   returns `"reason": "preempted"`.
-* **`/blink` and `/pulse` end with the light off**, also when cancelled, and
-  off becomes the resting colour. Send `/on` afterwards to keep a colour.
-* **`/morph`** ends in its target colour, which becomes the resting colour.
+* **`/blink` and `/pulse` end with the light off**, also when cancelled;
+  send `/on` afterwards to keep a colour. (A BlinkStick has no separate
+  off state: off is black, `#000000`.)
+* **`/morph`** fades from the colour the light shows to its target colour.
 * **`/color`** reads the colour back from the device; it waits its turn
   behind a running animation.
 
@@ -279,9 +280,9 @@ async def color(_: Auth):
 
 
 @app.get("/on", operation_id="turnOn", tags=["light"],
-         summary="Set a steady colour", responses=COLOR_RESPONSES)
+         summary="Set a colour", responses=COLOR_RESPONSES)
 async def on(_: Auth, color: Color = "green", wait: Wait = True):
-    """**Changes the light.** Sets a steady (resting) colour. Takes priority:
+    """**Changes the light.** Sets a colour, which stays on. Takes priority:
     cancels the running animation and drops queued commands. Runs in a few
     ms."""
     return await run("on", wait, preempt=True, rgb=to_rgb(color))
@@ -290,7 +291,7 @@ async def on(_: Auth, color: Color = "green", wait: Wait = True):
 @app.get("/off", operation_id="turnOff", tags=["light"],
          summary="Turn the light off", responses=COMMAND_RESPONSES)
 async def off(_: Auth, wait: Wait = True):
-    """**Changes the light.** Turns it off (resting colour black). Takes
+    """**Changes the light.** Turns it off (black). Takes
     priority: cancels the running animation and drops queued commands. Runs
     in a few ms."""
     return await run("off", wait, preempt=True)
@@ -302,7 +303,7 @@ async def pulse(_: Auth, color: Color = "blue",
                 duration: _ms("Milliseconds per fade (in, then out)") = 1000,
                 steps: Steps = 50, wait: Wait = True):
     """**Changes the light.** Goes dark, fades in to `color` and back out,
-    and ends with the light off (resting colour black). Takes
+    and ends with the light off (black). Takes
     2 × `duration`."""
     return await run("pulse", wait, rgb=to_rgb(color),
                      duration=duration, steps=steps)
@@ -316,18 +317,18 @@ async def blink(_: Auth, color: Color = "green",
                     ge=1, le=50, description="Number of blinks")] = 3,
                 wait: Wait = True):
     """**Changes the light.** Blinks `color` `repeats` times and ends with
-    the light off (resting colour black). Takes 2 × `delay` × `repeats`."""
+    the light off (black). Takes 2 × `delay` × `repeats`."""
     return await run("blink", wait, rgb=to_rgb(color),
                      delay=delay, repeats=repeats)
 
 
 @app.get("/morph", operation_id="morph", tags=["light"],
-         summary="Fade to a new steady colour", responses=COLOR_RESPONSES)
+         summary="Fade to a colour", responses=COLOR_RESPONSES)
 async def morph(_: Auth, color: Color = "yellow",
                 duration: _ms("Milliseconds for the whole fade") = 6000,
                 steps: Steps = 100, wait: Wait = True):
-    """**Changes the light.** Fades from the resting colour to `color`, which
-    becomes the new resting colour. Takes `duration`."""
+    """**Changes the light.** Fades from the colour the light shows to
+    `color`, which stays on. Takes `duration`."""
     return await run("morph", wait, rgb=to_rgb(color),
                      duration=duration, steps=steps)
 

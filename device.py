@@ -6,11 +6,11 @@ just enqueue commands, so requests can never interleave on the device.
 
 Policy:
   * Commands run strictly one after another (FIFO), bounded queue.
-  * /off and /on are "steady state" commands: they cancel the running
-    animation and drop queued ones (latest intent wins).
-  * blink/pulse always end with the light off (also when cancelled), and
-    off becomes the steady state, so the light never gets "stuck" on.
-  * morph is an animation that ends in a new steady state.
+  * /off and /on take priority: they cancel the running animation and
+    drop queued ones (latest intent wins).
+  * blink/pulse always end with the light off (black), also when
+    cancelled, so the light never gets "stuck" on.
+  * morph fades from the colour the device shows to the target colour.
 """
 import logging
 import queue
@@ -23,6 +23,7 @@ import webcolors
 logger = logging.getLogger(__name__)
 
 RETRY_DELAY_S = 0.05
+BLACK = (0, 0, 0)   # a BlinkStick has no separate "off": off is black
 
 
 class Cancelled(Exception):
@@ -41,7 +42,6 @@ class DeviceController:
         # maxsize <= 0 would make queue.Queue unbounded (no back-pressure)
         self._q = queue.Queue(maxsize=max(1, maxsize))
         self._cancel = threading.Event()
-        self._steady = (0, 0, 0)            # what the light should be at rest
         self._thread = None
 
     # ---- public API (called from the event loop) -------------------------
@@ -158,15 +158,13 @@ class DeviceController:
             self._wait(duration / steps)
 
     def _ends_off(self, fn):
-        # blink/pulse finish dark, as the BlinkStick library's own versions
-        # do, even when cancelled; off becomes the steady state so a later
-        # morph starts from what the light really shows.
+        # blink/pulse finish dark (black is "off" on a BlinkStick), as the
+        # library's own versions do, even when cancelled.
         try:
             fn()
         finally:
-            self._steady = (0, 0, 0)
             try:
-                self._set(self._steady)
+                self._set(BLACK)
             except Exception as e:
                 logger.error(f"turning off failed: {e}")
 
@@ -181,19 +179,17 @@ class DeviceController:
         return {"name": name, "hex": hex_}
 
     def _do_on(self, rgb):
-        self._steady = rgb
         self._set(rgb)
         return True
 
     def _do_off(self):
-        self._steady = (0, 0, 0)
-        self._set(self._steady)
+        self._set(BLACK)
         return True
 
     def _do_morph(self, rgb, duration, steps):
-        # If cancelled, the preempting on/off defines the new steady state.
-        self._fade(self._steady, rgb, duration, steps)
-        self._steady = rgb
+        # Start from what the device shows, like the library's own morph.
+        start = tuple(self._io(lambda bs: bs.get_color(color_format="rgb")))
+        self._fade(start, rgb, duration, steps)
         return True
 
     def _do_blink(self, rgb, delay, repeats):
@@ -203,14 +199,14 @@ class DeviceController:
                     self._wait(delay)
                 self._set(rgb)
                 self._wait(delay)
-                self._set((0, 0, 0))
+                self._set(BLACK)
         self._ends_off(run)
         return True
 
     def _do_pulse(self, rgb, duration, steps):
         def run():
-            self._set((0, 0, 0))
-            self._fade((0, 0, 0), rgb, duration, steps)
-            self._fade(rgb, (0, 0, 0), duration, steps)
+            self._set(BLACK)
+            self._fade(BLACK, rgb, duration, steps)
+            self._fade(rgb, BLACK, duration, steps)
         self._ends_off(run)
         return True
