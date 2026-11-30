@@ -45,6 +45,26 @@ app = FastAPI(
     lifespan=lifespan,
     title="BlickStick-Square API Server",
     summary="RESTful API server to control the BlinkStick Square",
+    description="""
+All commands go through **one worker thread that owns the USB device**, so
+requests never drive the BlinkStick in parallel. Commands run in arrival
+order from a bounded queue (`BS_SQ_QUEUE_SIZE`, default 8); when it is full
+the request gets **429**.
+
+* **`/on` and `/off` take priority**: they stop the running animation within
+  one step and drop queued commands, which return `{"result": "cancelled"}`.
+* **`/blink` and `/pulse` are temporary**: when they end, or are cancelled,
+  the light returns to its resting colour (the last `/on`, `/off` or
+  `/morph`).
+* **`/morph`** ends in its target colour, which becomes the resting colour.
+* **`/color`** reads the colour back from the device; it waits its turn
+  behind a running animation.
+
+`wait=true` (default) answers once the command has run; `wait=false` answers
+at once with `{"result": "queued", "pending": <n>}`.
+
+Colours are CSS names (`red`) or hex (`#ff0000`; send `#` as `%23`).
+""",
     redoc_url=None
 )
 
@@ -132,9 +152,29 @@ async def run(cmd, wait=True, preempt=False, **kwargs):
 
 
 Auth = Annotated[str, Depends(check_login)]
-Ms = Annotated[int, Query(ge=10, le=60000)]
-Steps = Annotated[int, Query(ge=1, le=255)]
-Wait = Annotated[bool, Query(description="Wait until the command ran")]
+Ms = Annotated[int, Query(ge=10, le=60000, description="Milliseconds")]
+Steps = Annotated[int, Query(ge=1, le=255,
+                             description="Number of colour steps")]
+Wait = Annotated[bool, Query(
+    description="true: answer when the command has run; "
+                "false: answer at once with the queue position")]
+Color = Annotated[str, Query(
+    description="CSS colour name or #rrggbb (send # as %23)")]
+
+
+def _error(description, detail):
+    return {"description": description,
+            "content": {"application/json": {"example": {"detail": detail}}}}
+
+
+R400 = {400: _error("Unknown colour", "unknown color 'nope'")}
+R429 = {429: _error("Command queue full, device busy: retry later",
+                    "device busy, queue full")}
+R503 = {503: _error("Device error or not found; it is looked up again on "
+                    "the next request, so re-plugging recovers",
+                    "no device found")}
+RESPONSES = {**R429, **R503}
+COLOR_RESPONSES = {**R400, **RESPONSES}
 
 
 @app.get("/", include_in_schema=False)
@@ -142,39 +182,53 @@ def root():
     return RedirectResponse(url='/docs#')
 
 
-@app.get("/color")
+@app.get("/color", responses=RESPONSES)
 async def color(_: Auth):
+    """Read the current colour back from the device
+    (waits behind a running animation)."""
     return await run("color")
 
 
-@app.get("/on")
-async def on(_: Auth, color: str = "green", wait: Wait = True):
+@app.get("/on", responses=COLOR_RESPONSES)
+async def on(_: Auth, color: Color = "green", wait: Wait = True):
+    """Set a steady colour. Cancels the running animation and drops
+    queued commands."""
     return await run("on", wait, preempt=True, rgb=to_rgb(color))
 
 
-@app.get("/off")
+@app.get("/off", responses=RESPONSES)
 async def off(_: Auth, wait: Wait = True):
+    """Turn the light off. Cancels the running animation and drops
+    queued commands."""
     return await run("off", wait, preempt=True)
 
 
-@app.get("/pulse")
-async def pulse(_: Auth, color: str = "blue", duration: Ms = 1000,
+@app.get("/pulse", responses=COLOR_RESPONSES)
+async def pulse(_: Auth, color: Color = "blue", duration: Ms = 1000,
                 steps: Steps = 50, wait: Wait = True):
+    """Fade in and out once (`duration` per fade), then return to the
+    resting colour."""
     return await run("pulse", wait, rgb=to_rgb(color),
                      duration=duration, steps=steps)
 
 
-@app.get("/blink")
-async def blink(_: Auth, color: str = "green", delay: Ms = 500,
+@app.get("/blink", responses=COLOR_RESPONSES)
+async def blink(_: Auth, color: Color = "green",
+                delay: Annotated[int, Query(
+                    ge=10, le=60000,
+                    description="Milliseconds on and off")] = 500,
                 repeats: Annotated[int, Query(ge=1, le=50)] = 3,
                 wait: Wait = True):
+    """Blink `repeats` times, then return to the resting colour."""
     return await run("blink", wait, rgb=to_rgb(color),
                      delay=delay, repeats=repeats)
 
 
-@app.get("/morph")
-async def morph(_: Auth, color: str = "yellow", duration: Ms = 6000,
+@app.get("/morph", responses=COLOR_RESPONSES)
+async def morph(_: Auth, color: Color = "yellow", duration: Ms = 6000,
                 steps: Steps = 100, wait: Wait = True):
+    """Fade from the resting colour to `color`, which becomes the new
+    resting colour."""
     return await run("morph", wait, rgb=to_rgb(color),
                      duration=duration, steps=steps)
 
