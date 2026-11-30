@@ -9,7 +9,7 @@ Configuration (all tests are skipped unless BS_SQ_URL is set):
     BS_SQ_URL            e.g. http://<pi-ip>:8000
     BS_SQ_API_USERNAME   basic auth user
     BS_SQ_API_PASSWORD   basic auth password
-    BS_SQ_SSH            optional, e.g. pi@<pi-ip> - enables the
+    BS_SQ_LOG_SSH        optional, e.g. pi@<pi-ip> - enables the
                          server-log check that device jobs never overlap
 
 Run from a workstation (never on the Pi):
@@ -25,7 +25,7 @@ import httpx
 import pytest
 
 URL = os.getenv("BS_SQ_URL")
-SSH = os.getenv("BS_SQ_SSH")
+LOG_SSH = os.getenv("BS_SQ_LOG_SSH")
 UNIT = os.getenv("BS_SQ_UNIT", "blinkstick")
 
 pytestmark = pytest.mark.skipif(not URL, reason="BS_SQ_URL not set")
@@ -34,13 +34,13 @@ BLACK, BLUE, RED, YELLOW = "#000000", "#0000ff", "#ff0000", "#ffff00"
 
 
 def _ssh(cmd):
-    return subprocess.run(["ssh", "-o", "BatchMode=yes", SSH, cmd],
+    return subprocess.run(["ssh", "-o", "BatchMode=yes", LOG_SSH, cmd],
                           capture_output=True, text=True, timeout=30)
 
 
 @pytest.fixture(scope="module")
 def journal_cursor():
-    if not SSH:
+    if not LOG_SSH:
         return None
     out = _ssh(f"journalctl -u {UNIT} -n 0 --show-cursor").stdout
     m = re.search(r"-- cursor: (\S+)", out)
@@ -170,7 +170,7 @@ def test_input_validation(client):
     assert client.get("/blink", params={"repeats": 51}).status_code == 422
 
 
-@pytest.mark.skipif(not SSH, reason="BS_SQ_SSH not set")
+@pytest.mark.skipif(not LOG_SSH, reason="BS_SQ_LOG_SSH not set")
 def test_server_log_shows_no_overlapping_device_jobs(journal_cursor):
     """Runs last: every device job in this session started only after the
     previous one ended, according to the server's own log."""

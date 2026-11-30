@@ -164,7 +164,7 @@ device (`GET /color`). Run it from a workstation, not on the Pi:
 pip install -r requirements-dev.txt
 export BS_SQ_URL=http://<pi-ip>:8000
 export BS_SQ_API_USERNAME=admin BS_SQ_API_PASSWORD=...
-export BS_SQ_SSH=pi@<pi-ip>   # optional: also checks the server log
+export BS_SQ_LOG_SSH=pi@<pi-ip> # optional: also checks the server log
 pytest -v tests/test_live.py
 ```
 
