@@ -63,9 +63,8 @@ request gets **429** (retry later).
   one step and drop queued commands, which return
   `{"result": "cancelled", "reason": "superseded"}`; the interrupted one
   returns `"reason": "preempted"`.
-* **`/blink` and `/pulse` are temporary**: when they end, or are cancelled,
-  the light returns to its resting colour (the last `/on`, `/off` or
-  `/morph`).
+* **`/blink` and `/pulse` end with the light off**, also when cancelled, and
+  off becomes the resting colour. Send `/on` afterwards to keep a colour.
 * **`/morph`** ends in its target colour, which becomes the resting colour.
 * **`/color`** reads the colour back from the device; it waits its turn
   behind a running animation.
@@ -302,8 +301,9 @@ async def off(_: Auth, wait: Wait = True):
 async def pulse(_: Auth, color: Color = "blue",
                 duration: _ms("Milliseconds per fade (in, then out)") = 1000,
                 steps: Steps = 50, wait: Wait = True):
-    """**Changes the light temporarily.** Goes dark, fades in to `color` and
-    back out, then returns to the resting colour. Takes 2 × `duration`."""
+    """**Changes the light.** Goes dark, fades in to `color` and back out,
+    and ends with the light off (resting colour black). Takes
+    2 × `duration`."""
     return await run("pulse", wait, rgb=to_rgb(color),
                      duration=duration, steps=steps)
 
@@ -315,8 +315,8 @@ async def blink(_: Auth, color: Color = "green",
                 repeats: Annotated[int, Query(
                     ge=1, le=50, description="Number of blinks")] = 3,
                 wait: Wait = True):
-    """**Changes the light temporarily.** Blinks `color` `repeats` times, then
-    returns to the resting colour. Takes 2 × `delay` × `repeats`."""
+    """**Changes the light.** Blinks `color` `repeats` times and ends with
+    the light off (resting colour black). Takes 2 × `delay` × `repeats`."""
     return await run("blink", wait, rgb=to_rgb(color),
                      delay=delay, repeats=repeats)
 

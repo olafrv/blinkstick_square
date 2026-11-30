@@ -124,20 +124,24 @@ def test_rapid_animation_then_off(client):
         assert_stays(client, BLACK, 0.6, every=0.3)
 
 
-def test_blink_restores_steady_color(client):
+def test_blink_ends_off(client):
+    """Blink ends dark, even over a colour set with /on."""
     assert client.get("/on", params={"color": "blue"}).json()["result"] is True
+    assert color(client) == BLUE
     r = client.get("/blink", params={"color": "red", "delay": 200,
                                      "repeats": 2})
     assert r.json()["result"] is True, r.text
-    assert_stays(client, BLUE, 1.0)
+    assert_stays(client, BLACK, 1.0)
 
 
-def test_pulse_restores_steady_color(client):
+def test_pulse_ends_off(client):
+    """Pulse ends dark, even over a colour set with /on."""
     assert client.get("/on", params={"color": "red"}).json()["result"] is True
+    assert color(client) == RED
     r = client.get("/pulse", params={"color": "blue", "duration": 300,
                                      "steps": 10})
     assert r.json()["result"] is True, r.text
-    assert_stays(client, RED, 1.0)
+    assert_stays(client, BLACK, 1.0)
 
 
 def test_morph_ends_in_new_color(client):

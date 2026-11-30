@@ -8,8 +8,8 @@ Policy:
   * Commands run strictly one after another (FIFO), bounded queue.
   * /off and /on are "steady state" commands: they cancel the running
     animation and drop queued ones (latest intent wins).
-  * blink/pulse are transient: when they finish (or are cancelled) the
-    device is restored to the last steady state, so it never gets "stuck".
+  * blink/pulse always end with the light off (also when cancelled), and
+    off becomes the steady state, so the light never gets "stuck" on.
   * morph is an animation that ends in a new steady state.
 """
 import logging
@@ -157,14 +157,18 @@ class DeviceController:
                             for s, e in zip(start, end)))
             self._wait(duration / steps)
 
-    def _transient(self, fn):
+    def _ends_off(self, fn):
+        # blink/pulse finish dark, as the BlinkStick library's own versions
+        # do, even when cancelled; off becomes the steady state so a later
+        # morph starts from what the light really shows.
         try:
             fn()
         finally:
+            self._steady = (0, 0, 0)
             try:
-                self._set(self._steady)  # always land in a known state
+                self._set(self._steady)
             except Exception as e:
-                logger.error(f"restore failed: {e}")
+                logger.error(f"turning off failed: {e}")
 
     # ---- commands --------------------------------------------------------
 
@@ -200,7 +204,7 @@ class DeviceController:
                 self._set(rgb)
                 self._wait(delay)
                 self._set((0, 0, 0))
-        self._transient(run)
+        self._ends_off(run)
         return True
 
     def _do_pulse(self, rgb, duration, steps):
@@ -208,5 +212,5 @@ class DeviceController:
             self._set((0, 0, 0))
             self._fade((0, 0, 0), rgb, duration, steps)
             self._fade(rgb, (0, 0, 0), duration, steps)
-        self._transient(run)
+        self._ends_off(run)
         return True

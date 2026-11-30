@@ -131,7 +131,7 @@ schema, served at `/docs` and `/openapi.json`. In short:
   a time. A full queue answers `429` (size `BS_SQ_QUEUE_SIZE` in `.env`,
   default `8`).
 * `/on` and `/off` cancel the running animation and drop queued commands;
-  `/blink` and `/pulse` always return to the resting colour afterwards.
+  `/blink` and `/pulse` always end with the light off.
 * Add `wait=false` to get an answer at once instead of when the command ran.
 * Run the server as a **single process** (`--workers 1`): only one process
   can own the USB device.
@@ -150,7 +150,7 @@ There are two kinds of tests, both against a real BlinkStick:
 | Test | What it tests | Where it runs |
 |------|---------------|---------------|
 | [test_local.py](test_local.py) | The `blinkstick_python` library, directly over USB | On the machine the stick is plugged into |
-| [tests/test_live.py](tests/test_live.py) | The API server: queueing, `/on`/`/off` priority, colour restore, 429/400/422 | On any workstation, over the network |
+| [tests/test_live.py](tests/test_live.py) | The API server: queueing, `/on`/`/off` priority, blink/pulse ending off, 429/400/422 | On any workstation, over the network |
 
 ### Local device test (`test_local.py`)
 
