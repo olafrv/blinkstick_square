@@ -171,7 +171,7 @@ pwsh coverage\coverage.ps1    # Coverage Windows
 The output of the test/coverage is shown below ([source](docs/bssq_test.cast),
 recorded when the script was still called `test.py`):
 
-[![asciicast](https://asciinema.org/a/618281.png)](https://asciinema.org/a/618281) 
+[![asciicast](docs/bssq_test.svg)](https://asciinema.org/a/618281)
 
 ### Live API tests (`tests/test_live.py`)
 
